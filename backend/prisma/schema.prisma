@@ -1,0 +1,51 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Account {
+  id               String         @id @default(uuid())
+  email            String         @unique
+  fullName         String
+  profilePicture   String?
+  ssoId            String?        @unique
+  slackWebhookUrl  String?
+  slackConnectedAt DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  tasks            OutreachTask[]
+}
+
+model OutreachTask {
+  id             String     @id @default(uuid())
+  accountId      String
+  targetEmail    String
+  messageSubject String
+  messageBody    String
+  executeAt      DateTime
+  completedAt    DateTime?
+  status         TaskStatus @default(QUEUED)
+  failureReason  String?
+  senderIdentity String
+  bullmqJobId    String?    @unique
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  account        Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+  @@index([status])
+  @@index([executeAt])
+  @@index([bullmqJobId])
+}
+
+enum TaskStatus {
+  QUEUED
+  IN_PROGRESS
+  DELIVERED
+  FAILED
+  DELAYED_LIMIT
+}
