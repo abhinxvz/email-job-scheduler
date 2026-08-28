@@ -1,0 +1,58 @@
+services:
+  # 1. Backend Web Service (Node.js API + Worker)
+  - type: web
+    name: email-scheduler-backend
+    env: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    region: ohio
+    healthCheckPath: /healthz
+    plan: free # Can be upgraded to 'starter' for non-sleeping instances
+    envVars:
+      - key: PORT
+        value: 3001
+      - key: DATABASE_URL
+        sync: false # Connect this manually in the Render Dashboard (NeonDB URL)
+      - key: REDIS_HOST
+        fromService:
+          type: redis
+          name: email-scheduler-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: redis
+          name: email-scheduler-redis
+          property: port
+      - key: ELASTICSEARCH_NODE
+        value: http://outreach-elasticsearch:9200
+      - key: WORKER_CONCURRENCY
+        value: "5"
+      - key: SLACK_CLIENT_ID
+        sync: false # Set manually in Dashboard
+      - key: SLACK_CLIENT_SECRET
+        sync: false # Set manually in Dashboard
+      - key: FRONTEND_URL
+        sync: false # Set manually to your Vercel URL
+
+  # 2. Elasticsearch Private Service
+  - type: pserv
+    name: outreach-elasticsearch
+    env: docker
+    dockerfilePath: ./elasticsearch/Dockerfile
+    dockerContext: ./elasticsearch
+    region: ohio
+    plan: starter # Private services need starter plan memory for Java
+    envVars:
+      - key: discovery.type
+        value: single-node
+      - key: xpack.security.enabled
+        value: false
+      - key: ES_JAVA_OPTS
+        value: -Xms512m -Xmx512m
+
+  # 3. Redis Instance
+  - type: redis
+    name: email-scheduler-redis
+    region: ohio
+    plan: free
+    ipAllowList: [] # Blank means accessible only by internal Render services
