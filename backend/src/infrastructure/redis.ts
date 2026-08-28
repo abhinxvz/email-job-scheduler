@@ -2,9 +2,7 @@ import Redis from 'ioredis';
 import { env } from '../config/env';
 import { systemLogger } from '../utils/logger';
 
-export const redisConnection = new Redis({
-  host: env.REDIS_HOST,
-  port: parseInt(env.REDIS_PORT, 10),
+export const redisConnection = new Redis(env.REDIS_URL, {
   maxRetriesPerRequest: null,
 });
 
