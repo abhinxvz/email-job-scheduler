@@ -13,4 +13,4 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 
 prisma.$connect()
   .then(() => systemLogger.info('Connected to PostgreSQL via Prisma'))
-  .catch((err: any) => systemLogger.error('Prisma connection error:', err));
+  .catch((err: any) => systemLogger.error({ err }, 'Prisma connection error'));
