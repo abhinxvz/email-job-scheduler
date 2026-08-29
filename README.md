@@ -1,191 +1,94 @@
-<div align="center">
+# Email Job Scheduler
 
-  <h1>ReachInbox Email Job Scheduler</h1>
+A high-throughput, horizontally scalable email outreach and background scheduling platform.
 
-  <p>
-    <strong>A high-throughput, horizontally scalable email outreach and background scheduling platform.</strong>
-  </p>
+## Demo Video
+Watch the demo video here: [Demo Video](https://drive.google.com/file/d/1qNrvc9AI3TF2mes8F-hwFMZ136pV8fQC/view?usp=sharing)
 
-  <p>
-    <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js" /></a>
-    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js" /></a>
-    <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" /></a>
-    <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL" /></a>
-    <a href="https://redis.io/"><img src="https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white" alt="Redis" /></a>
-    <a href="https://www.elastic.co/"><img src="https://img.shields.io/badge/Elasticsearch-005571?style=for-the-badge&logo=elasticsearch&logoColor=white" alt="Elasticsearch" /></a>
-  </p>
-</div>
+## Features Implemented
 
-<details open>
-  <summary><b>Table of Contents</b></summary>
-  <ol>
-    <li><a href="#overview">Overview</a></li>
-    <li><a href="#system-architecture">System Architecture</a></li>
-    <li><a href="#core-capabilities">Core Capabilities</a></li>
-    <li><a href="#repository-structure">Repository Structure</a></li>
-    <li><a href="#local-development-guide">Local Development Guide</a></li>
-    <li><a href="#environment-configuration">Environment Configuration</a></li>
-    <li><a href="#production-deployment">Production Deployment</a></li>
-  </ol>
-</details>
+### Backend
+- **Scheduler**: Utilizes BullMQ and Redis to schedule and delay email jobs with precision.
+- **Persistence**: Jobs are stored in Redis (backed by disk/AOF) and metadata is persisted in PostgreSQL to ensure no tasks are lost upon server restart.
+- **Rate Limiting**: Custom token-bucket rate limiting mechanism evaluating hourly limits per sender, automatically delaying emails if limits are reached.
+- **Concurrency**: Process multiple jobs simultaneously using BullMQ concurrency settings, while still respecting rate limits.
 
-<br/>
+### Frontend
+- **Login**: Integrated Google OAuth for seamless and secure authentication.
+- **Dashboard**: Real-time overview of campaign statuses and metrics.
+- **Compose**: Easy-to-use interface to create new email campaigns, set schedules, and define delays.
+- **Tables**: Detailed views for "Scheduled" and "Sent" emails, showing real-time job status.
 
-## Overview
+## Architecture Overview
 
-The **Email Job Scheduler** is an enterprise-grade, multi-tenant SaaS backend and frontend designed for high-volume email outreach. 
+### How Scheduling Works
+When a user schedules an email campaign from the frontend, the backend calculates the exact dispatch time for each email based on the requested start time and `delayBetweenEmails`. It then enqueues these as delayed jobs into a BullMQ queue backed by Redis. BullMQ automatically promotes delayed jobs to active jobs when their timestamp arrives.
 
-Email marketing and cold outreach campaigns require precise timing, delivery tracking, and strict adherence to provider rate limits (such as Google Workspace or Office 365 limits) to maintain high domain reputation. This platform solves the complex distributed systems challenge of scheduling thousands of delayed tasks, adhering to strict concurrency and throughput boundaries, and providing a seamless user interface for campaign management.
+### How Persistence on Restart is Handled
+Persistence is handled at two levels:
+1. **Job Queue**: Redis acts as the queue store for BullMQ. Using Redis persistence (RDB/AOF), all scheduled, delayed, and active jobs are recovered safely upon restart. Even if the Node process dies, jobs remain in Redis and will be picked up once the worker starts again.
+2. **Relational Data**: PostgreSQL acts as the source of truth for campaign metadata, user information, and long-term history.
 
-## System Architecture
+### How Rate Limiting & Concurrency are Implemented
+- **Rate Limiting**: Before a worker dispatches an email, it checks a Redis key tracking the number of emails sent by that user in the current hour. If the limit is reached, the job is not processed immediately; instead, it is pushed back into the delayed queue to be processed in the next hour.
+- **Concurrency**: BullMQ workers are configured to run with a specific concurrency factor (`WORKER_CONCURRENCY`). This allows the node process to handle multiple dispatch routines concurrently in an event-driven, non-blocking manner.
 
-The platform utilizes an event-driven architecture centered around Redis and BullMQ to guarantee at-least-once delivery semantics for email dispatch.
+## Setup Instructions
 
-```mermaid
-graph TD
-    subgraph Frontend Tier
-        UI[Next.js Client Application]
-    end
+### Prerequisites
+- Node.js (v18+)
+- PostgreSQL (Running on port 5432)
+- Redis (Running on port 6382 as configured)
+- Elasticsearch (Running on port 9200)
 
-    subgraph API Tier
-        API[Express API Server]
-        Auth[OAuth & Session Middleware]
-    end
-
-    subgraph Data Tier
-        DB[(PostgreSQL / Neon)]
-        Redis[(Redis Cache & Queues)]
-        Search[(Elasticsearch Node)]
-    end
-
-    subgraph Worker Tier
-        Worker[BullMQ Worker Instance]
-        RateLimit[Rate Limiting Engine]
-    end
-
-    subgraph External Systems
-        SMTP[Email Provider / SMTP]
-        Slack[Slack Webhook]
-    end
-
-    UI -->|JWT Auth Requests| API
-    API -->|Validate Token| Auth
-    API -->|Write Campaign Meta| DB
-    API -->|Enqueue Outreach Jobs| Redis
-
-    Worker -->|Consume Queue| Redis
-    Worker -->|Evaluate Hourly Quota| RateLimit
-    RateLimit -->|If Exceeded| Slack
-    Worker -->|If Permitted, Send| SMTP
-
-    Worker -->|Sync Status| DB
-    Worker -->|Index Analytics| Search
-```
-
-## Core Capabilities
-
-- **Distributed Background Processing**: Leverages BullMQ for reliable job execution, retries, exponential backoffs, and stalled job recovery.
-- **Adaptive Rate Limiting**: Employs a Redis-backed token-bucket approach to ensure users never exceed their hourly SMTP limits. Excess jobs are gracefully paused and rescheduled.
-- **Elasticsearch Analytics**: Offloads heavy text-search and status aggregation queries to Elasticsearch, keeping the primary PostgreSQL database highly performant.
-- **Multi-Tenant Security**: Stateless JWT-based authentication via NextAuth, with tenant IDs inherently bound to all database queries to prevent data leakage.
-- **Slack Operations Hook**: Native integration for operational observability. Failed campaigns or rate-limit violations trigger real-time alerts to the administrative team.
-
-## Repository Structure
-
-```text
-email-job-scheduler/
-├── backend/                  # Node.js / Express API & Workers
-│   ├── prisma/               # Database schemas and migrations
-│   ├── src/
-│   │   ├── api/              # Express routes and controllers
-│   │   ├── config/           # Environment validation (Zod)
-│   │   ├── infrastructure/   # Database, Redis, and Elastic singletons
-│   │   ├── jobs/             # BullMQ queue definitions and workers
-│   │   └── services/         # Core business logic (Rate Limiter, Nodemailer)
-│   ├── Dockerfile            # Multi-stage production image
-│   └── package.json
-└── frontend/                 # Next.js 14 Client Application
-    ├── app/                  # App Router pages and layouts
-    ├── components/           # Reusable React components
-    ├── lib/                  # Axios interceptors and utilities
-    └── package.json
-```
-
-## Local Development Guide
-
-### 1. Prerequisites
-Ensure you have the following installed on your local machine:
-- [Node.js](https://nodejs.org/) (v18+)
-- [PostgreSQL](https://www.postgresql.org/) (Running on port 5432)
-- [Redis](https://redis.io/) (Running on port 6379 or 6380)
-- [Elasticsearch](https://www.elastic.co/) (Running on port 9200)
+### 1. Ethereal Email Setup
+Ethereal is a fake SMTP service used for testing.
+1. Go to [Ethereal Email](https://ethereal.email/) and click "Create Ethereal Account".
+2. Note down the generated Username and Password.
+3. You will place these in your backend `.env` file as `ETHEREAL_USER` and `ETHEREAL_PASS`.
 
 ### 2. Backend Setup
-Navigate to the backend directory and install dependencies:
 ```bash
 cd backend
 npm install
-```
-
-Copy the environment template and apply database migrations:
-```bash
 cp .env.example .env
+```
+Update `backend/.env` with your details:
+```env
+PORT=3001
+DATABASE_URL=postgresql://user:pass@localhost:5432/db
+REDIS_URL=redis://localhost:6382
+ELASTICSEARCH_NODE=http://localhost:9200
+WORKER_CONCURRENCY=5
+FRONTEND_URL=http://localhost:3000
+ETHEREAL_USER=your_ethereal_user
+ETHEREAL_PASS=your_ethereal_password
+```
+Apply migrations and start:
+```bash
 npx prisma db push
 npx prisma generate
-```
-
-Start the API server and BullMQ worker:
-```bash
 npm run dev
 ```
-*The API will be available at `http://localhost:3001` and the BullMQ Dashboard at `http://localhost:3001/admin/queues`.*
 
 ### 3. Frontend Setup
-Navigate to the frontend directory and install dependencies:
 ```bash
 cd frontend
-npm install # or bun install
-```
-
-Copy the environment template and start the development server:
-```bash
+npm install
 cp .env.example .env
+```
+Update `frontend/.env` with your details:
+```env
+NEXT_PUBLIC_API_URL=http://localhost:3001
+NEXT_PUBLIC_GOOGLE_CLIENT_ID=your_google_client_id
+```
+Start the frontend:
+```bash
 npm run dev
 ```
-*The application will be available at `http://localhost:3000`.*
 
-## Environment Configuration
-
-### Backend (`backend/.env`)
-The backend requires the following configuration to operate securely:
-
-| Variable | Description | Default / Example |
-|----------|-------------|-------------------|
-| `PORT` | The port the Express API binds to. | `3001` |
-| `DATABASE_URL` | PostgreSQL connection string. | `postgresql://user:pass@localhost:5432/db` |
-| `REDIS_HOST` | Hostname for the Redis server. | `localhost` |
-| `REDIS_PORT` | Port for the Redis server. | `6380` |
-| `ELASTICSEARCH_NODE` | Elasticsearch endpoint URL. | `http://localhost:9200` |
-| `WORKER_CONCURRENCY` | Number of concurrent jobs the worker processes. | `5` |
-| `SLACK_CLIENT_ID` | Slack App ID for rate-limit notifications. | `***` |
-| `SLACK_CLIENT_SECRET` | Slack App Secret. | `***` |
-
-### Frontend (`frontend/.env`)
-| Variable | Description | Default / Example |
-|----------|-------------|-------------------|
-| `NEXT_PUBLIC_API_URL` | The public endpoint of the backend API. | `http://localhost:3001` |
-| `NEXTAUTH_URL` | Base URL for NextAuth.js callbacks. | `http://localhost:3000` |
-| `NEXTAUTH_SECRET` | Secret key for JWT encryption. | `generate-a-secure-string` |
-| `GOOGLE_CLIENT_ID` | Google OAuth Client ID. | `***` |
-| `GOOGLE_CLIENT_SECRET`| Google OAuth Client Secret. | `***` |
-
-## Production Deployment
-
-The architecture is designed to be horizontally scalable and deployable to modern cloud providers.
-
-**Recommended Topology:**
-1. **Frontend**: Deploy the `frontend/` directory to **Vercel** for automatic Edge CDN distribution.
-2. **Backend**: Deploy the `backend/` directory as a Docker container to **Render** (Web Service), AWS App Runner, or AWS Fargate. 
-3. **State Management**: Utilize managed services for persistence (e.g., NeonDB for Postgres, Upstash for Redis, Elastic Cloud for Search).
-
-*Note: The backend must be deployed to an environment that supports long-running processes (like Render Web Services or ECS) to ensure the background BullMQ workers are not prematurely terminated.*
+## Assumptions, Shortcuts, & Trade-offs
+- **Fake SMTP**: Used Ethereal email instead of a real provider (like Sendgrid/AWS SES) to simplify local testing and prevent spam during development.
+- **Single Monolith Worker**: For simplicity, the API server and BullMQ worker run in the same Node.js process. In a true production environment, the worker would be decoupled into a separate microservice.
+- **Elasticsearch Dependency**: Assumed Elasticsearch is available for advanced analytics, though a simplified version could run purely on Postgres using `ILIKE` queries to reduce infrastructure overhead.
+- **In-Memory Rate Limiting**: The rate limiter uses a basic Redis counter. A more advanced Sliding Window algorithm could be implemented for stricter enforcement.
