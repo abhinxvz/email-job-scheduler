@@ -84,7 +84,6 @@ export default function ComposePage() {
     setIsSubmitting(true)
     try {
       await emailAPI.schedule({
-        accountId: user.id,
         recipientEmails: currentEmails,
         subject,
         body,
