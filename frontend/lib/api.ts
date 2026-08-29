@@ -45,7 +45,6 @@ export const authAPI = {
 // Email API
 export const emailAPI = {
   schedule: async (data: {
-    accountId: string
     recipientEmails: string[]
     subject: string
     body: string
