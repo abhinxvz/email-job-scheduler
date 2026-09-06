@@ -137,8 +137,8 @@ export async function scheduleCampaign(req: Request, res: Response) {
         data: { bullmqJobId: job.id }
       });
 
-      // Index in ES
-      await esClient.index({
+      // Index in ES (non-blocking and resilient if ES is not running)
+      esClient.index({
         index: ES_INDEX_NAME,
         id: task.id,
         body: {
@@ -149,6 +149,8 @@ export async function scheduleCampaign(req: Request, res: Response) {
           executeAt,
           createdAt: task.createdAt
         }
+      }).catch((err: any) => {
+        systemLogger.warn({ err: err?.message || err }, 'Elasticsearch indexing skipped (ES unavailable)');
       });
 
       tasks.push(task);
