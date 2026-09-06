@@ -3,7 +3,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, useQuery } from '@tanstack/react-query'
+import { emailAPI } from '@/lib/api'
 import { Sidebar } from '@/components/Sidebar'
 import { ScheduledJobs } from '@/components/ScheduledJobs'
 import { SentJobs } from '@/components/SentJobs'
@@ -48,9 +49,21 @@ export default function DashboardPage() {
   const [sortBy, setSortBy] = useState<SortBy>('time')
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc')
 
-  // Counts for sidebar badges
-  const [scheduledCount, setScheduledCount] = useState<number>(0)
-  const [sentCount, setSentCount] = useState<number>(0)
+  // Fetch live lists and real-time counts
+  const { data: scheduledEmails = [] } = useQuery({
+    queryKey: ['scheduled-emails'],
+    queryFn: emailAPI.getScheduled,
+    refetchInterval: 3000,
+  })
+
+  const { data: sentEmails = [] } = useQuery({
+    queryKey: ['email-history'],
+    queryFn: emailAPI.getSent,
+    refetchInterval: 3000,
+  })
+
+  const scheduledCount = Array.isArray(scheduledEmails) ? scheduledEmails.length : 0
+  const sentCount = Array.isArray(sentEmails) ? sentEmails.length : 0
 
   // Refresh spinner state
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -421,7 +434,6 @@ export default function DashboardPage() {
                 statusFilter={statusFilter}
                 starredOnly={starredOnly}
                 timeFilter={timeFilter}
-                onTotalCountChange={setScheduledCount}
               />
             ) : (
               <SentJobs 
@@ -431,7 +443,6 @@ export default function DashboardPage() {
                 statusFilter={statusFilter}
                 starredOnly={starredOnly}
                 timeFilter={timeFilter}
-                onTotalCountChange={setSentCount}
               />
             )}
           </div>

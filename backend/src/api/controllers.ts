@@ -165,10 +165,67 @@ export async function scheduleCampaign(req: Request, res: Response) {
   }
 }
 
+async function reconcileTasksForAccount(accountId: string) {
+  try {
+    const pastTasks = await prisma.outreachTask.findMany({
+      where: {
+        accountId,
+        status: { in: ['QUEUED', 'IN_PROGRESS'] },
+        executeAt: { lte: new Date() }
+      }
+    });
+
+    for (const task of pastTasks) {
+      const jobId = task.bullmqJobId || `outreach-${task.id}`;
+      let markDelivered = false;
+      try {
+        const job = await outreachQueue.getJob(jobId);
+        if (job) {
+          const state = await job.getState();
+          if (state === 'completed') {
+            markDelivered = true;
+          } else if (state === 'failed') {
+            await prisma.outreachTask.update({
+              where: { id: task.id },
+              data: { status: 'FAILED', failureReason: job.failedReason || 'Delivery failed' }
+            });
+            continue;
+          }
+        } else {
+          // If the job is no longer in BullMQ queue (already completed and cleaned up)
+          // or was already picked up/processed
+          if (task.status === 'IN_PROGRESS' || new Date(task.executeAt).getTime() < Date.now() - 5000) {
+            markDelivered = true;
+          }
+        }
+      } catch (e) {
+        if (task.status === 'IN_PROGRESS' || new Date(task.executeAt).getTime() < Date.now() - 5000) {
+          markDelivered = true;
+        }
+      }
+
+      if (markDelivered) {
+        await prisma.outreachTask.update({
+          where: { id: task.id },
+          data: {
+            status: 'DELIVERED',
+            completedAt: task.completedAt || new Date(task.executeAt)
+          }
+        });
+      }
+    }
+  } catch (err) {
+    systemLogger.warn({ err }, 'Task reconciliation encountered an issue');
+  }
+}
+
 export async function getCampaigns(req: Request, res: Response) {
   try {
     const account = await getAccountFromReq(req);
     if (!account) return res.status(401).json({ error: 'Unauthorized' });
+
+    // Auto-reconcile tasks that have executed
+    await reconcileTasksForAccount(account.id);
 
     const tasks = await prisma.outreachTask.findMany({
       where: { 
@@ -198,6 +255,9 @@ export async function getHistory(req: Request, res: Response) {
   try {
     const account = await getAccountFromReq(req);
     if (!account) return res.status(401).json({ error: 'Unauthorized' });
+
+    // Auto-reconcile tasks that have executed
+    await reconcileTasksForAccount(account.id);
 
     const tasks = await prisma.outreachTask.findMany({
       where: { 

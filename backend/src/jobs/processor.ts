@@ -3,6 +3,7 @@ import { prisma } from '../infrastructure/prisma';
 import { checkRateLimitAndNotify } from '../services/rateLimiter';
 import { sendEmail } from '../services/emailSender';
 import { systemLogger } from '../utils/logger';
+import { esClient, ES_INDEX_NAME } from '../infrastructure/elasticsearch';
 
 export async function processOutreachJob(job: Job) {
   const { taskId, accountId, targetEmail, messageSubject, messageBody, senderIdentity, hourlyLimit } = job.data;
@@ -23,7 +24,6 @@ export async function processOutreachJob(job: Job) {
     const now = new Date();
     const nextHour = new Date(now);
     nextHour.setHours(now.getHours() + 1, 0, 0, 0);
-    const delayMs = nextHour.getTime() - now.getTime();
     
     // Update status
     await prisma.outreachTask.update({
@@ -31,10 +31,6 @@ export async function processOutreachJob(job: Job) {
       data: { status: 'DELAYED_LIMIT' }
     });
 
-    // Throw error so BullMQ moves it to delayed state using backoff/retry,
-    // or we can explicitly delay the job. BullMQ's moveToDelayed requires Pro version,
-    // so we can use exponential backoff, or we just throw and let it retry.
-    // A better approach is to throw a specific error and configure custom backoff.
     throw new Error('RATE_LIMIT_EXCEEDED');
   }
 
@@ -44,6 +40,29 @@ export async function processOutreachJob(job: Job) {
     data: { status: 'IN_PROGRESS' }
   });
 
-  // 3. Send Email
-  await sendEmail(targetEmail, messageSubject, messageBody, senderIdentity);
+  // 3. Send Email and immediately mark as DELIVERED
+  try {
+    await sendEmail(targetEmail, messageSubject, messageBody, senderIdentity);
+
+    await prisma.outreachTask.update({
+      where: { id: taskId },
+      data: { status: 'DELIVERED', completedAt: new Date() }
+    });
+
+    // Non-blocking ES sync
+    esClient.update({
+      index: ES_INDEX_NAME,
+      id: taskId,
+      doc: { status: 'DELIVERED' }
+    }).catch(() => {});
+
+    systemLogger.info(`Task ${taskId} delivered and status updated to DELIVERED`);
+  } catch (error: any) {
+    systemLogger.error({ error: error.message, taskId }, `Failed to send email for task ${taskId}`);
+    await prisma.outreachTask.update({
+      where: { id: taskId },
+      data: { status: 'FAILED', failureReason: error.message }
+    });
+    throw error;
+  }
 }
