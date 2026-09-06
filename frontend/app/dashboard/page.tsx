@@ -1,19 +1,61 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
+import { useQueryClient } from '@tanstack/react-query'
 import { Sidebar } from '@/components/Sidebar'
 import { ScheduledJobs } from '@/components/ScheduledJobs'
 import { SentJobs } from '@/components/SentJobs'
-import { Search, Filter, RefreshCw } from 'lucide-react'
+import {
+  Search,
+  Filter,
+  RefreshCw,
+  X,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Star,
+  Check,
+  Calendar,
+  RotateCcw
+} from 'lucide-react'
+import toast from 'react-hot-toast'
 
 type Tab = 'scheduled' | 'sent'
+type SortBy = 'time' | 'recipient' | 'subject'
+type SortOrder = 'asc' | 'desc'
 
 export default function DashboardPage() {
   const { user, loading } = useAuth()
   const router = useRouter()
+  const queryClient = useQueryClient()
+
   const [activeTab, setActiveTab] = useState<Tab>('scheduled')
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('')
+
+  // Filter state
+  const [showFilterMenu, setShowFilterMenu] = useState(false)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [timeFilter, setTimeFilter] = useState('all')
+  const [starredOnly, setStarredOnly] = useState(false)
+
+  // Sort state
+  // For scheduled: default 'asc' (soonest first)
+  // For sent: default 'desc' (most recently sent first)
+  const [sortBy, setSortBy] = useState<SortBy>('time')
+  const [sortOrder, setSortOrder] = useState<SortOrder>('asc')
+
+  // Counts for sidebar badges
+  const [scheduledCount, setScheduledCount] = useState<number>(0)
+  const [sentCount, setSentCount] = useState<number>(0)
+
+  // Refresh spinner state
+  const [isRefreshing, setIsRefreshing] = useState(false)
+
+  const filterRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!loading && !user) {
@@ -21,38 +63,377 @@ export default function DashboardPage() {
     }
   }, [user, loading, router])
 
+  // Reset order default when switching tabs
+  useEffect(() => {
+    if (activeTab === 'scheduled') {
+      setSortOrder('asc')
+    } else {
+      setSortOrder('desc')
+    }
+    setStatusFilter('all')
+  }, [activeTab])
+
+  // Close filter popover on click outside
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
+        setShowFilterMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true)
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['scheduled-emails'] }),
+        queryClient.invalidateQueries({ queryKey: ['email-history'] }),
+      ])
+      toast.success('Emails refreshed')
+    } catch (e) {
+      toast.error('Failed to refresh emails')
+    } finally {
+      setTimeout(() => setIsRefreshing(false), 500)
+    }
+  }
+
+  const handleSortClick = (field: SortBy) => {
+    if (sortBy === field) {
+      // Toggle order
+      setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setSortBy(field)
+      setSortOrder(field === 'time' && activeTab === 'sent' ? 'desc' : 'asc')
+    }
+  }
+
+  const activeFiltersCount = 
+    (statusFilter !== 'all' ? 1 : 0) +
+    (timeFilter !== 'all' ? 1 : 0) +
+    (starredOnly ? 1 : 0)
+
+  const resetFilters = () => {
+    setStatusFilter('all')
+    setTimeFilter('all')
+    setStarredOnly(false)
+  }
+
   if (loading || !user) {
-    return <div className="min-h-screen bg-[#1C1C1E] flex items-center justify-center text-white">Loading...</div>
+    return (
+      <div className="min-h-screen bg-[#1C1C1E] flex items-center justify-center text-white">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+          <span className="text-sm font-medium">Loading Dashboard...</span>
+        </div>
+      </div>
+    )
   }
 
   return (
     <div className="min-h-screen bg-[#1C1C1E] p-4 flex">
-      <div className="bg-white w-full rounded-xl flex shadow-2xl overflow-hidden h-[calc(100vh-2rem)]">
+      <div className="bg-white w-full rounded-2xl flex shadow-2xl overflow-hidden h-[calc(100vh-2rem)] border border-gray-100">
         
-        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} scheduledCount={12} sentCount={785} />
+        <Sidebar 
+          activeTab={activeTab} 
+          setActiveTab={setActiveTab} 
+          scheduledCount={scheduledCount} 
+          sentCount={sentCount} 
+        />
         
-        <main className="flex-1 flex flex-col bg-white">
+        <main className="flex-1 flex flex-col bg-white overflow-hidden">
           {/* Top Bar */}
-          <div className="flex items-center gap-4 p-6 border-b border-gray-50 h-20 shrink-0">
-             <div className="relative flex-1 max-w-xl">
-               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-               <input 
-                 type="text" 
-                 placeholder="Search" 
-                 className="w-full bg-[#F8F9FA] pl-10 pr-4 py-2 rounded-md text-sm outline-none focus:ring-1 focus:ring-primary/30 transition-shadow"
-               />
-             </div>
-             <button className="p-2 text-gray-400 hover:text-gray-600 transition-colors">
-               <Filter className="w-4 h-4" />
-             </button>
-             <button className="p-2 text-gray-400 hover:text-gray-600 transition-colors">
-               <RefreshCw className="w-4 h-4" />
-             </button>
+          <div className="px-6 py-4 border-b border-gray-100 flex flex-col gap-3 shrink-0 bg-white">
+            <div className="flex items-center gap-3">
+              {/* Search Bar */}
+              <div className="relative flex-1 max-w-xl">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                <input 
+                  type="text" 
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search recipient, subject, or status..." 
+                  className="w-full bg-[#F8F9FA] pl-10 pr-9 py-2 rounded-xl text-sm outline-none border border-transparent focus:border-primary/20 focus:bg-white focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-gray-400"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-200 transition-colors"
+                    title="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Filter Button & Popover */}
+              <div className="relative" ref={filterRef}>
+                <button 
+                  type="button"
+                  onClick={() => setShowFilterMenu(!showFilterMenu)}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-all ${
+                    activeFiltersCount > 0
+                      ? 'bg-primary/10 border-primary/30 text-primary font-semibold'
+                      : 'bg-[#F8F9FA] border-gray-100 text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                  }`}
+                  title="Filter emails"
+                >
+                  <Filter className="w-4 h-4" />
+                  <span className="hidden sm:inline">Filter</span>
+                  {activeFiltersCount > 0 && (
+                    <span className="w-5 h-5 rounded-full bg-primary text-white text-[11px] font-bold flex items-center justify-center">
+                      {activeFiltersCount}
+                    </span>
+                  )}
+                </button>
+
+                {/* Filter Dropdown Menu */}
+                {showFilterMenu && (
+                  <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-gray-100 p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-150 space-y-4">
+                    <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+                      <div className="flex items-center gap-2">
+                        <Filter className="w-4 h-4 text-primary" />
+                        <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wider">Filters</h4>
+                      </div>
+                      {activeFiltersCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={resetFilters}
+                          className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Reset
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Status Filter */}
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1.5 block">
+                        Status
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeTab === 'scheduled' ? (
+                          <>
+                            {['all', 'SCHEDULED', 'PROCESSING', 'RATE_LIMITED'].map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setStatusFilter(st)}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
+                                  statusFilter === st
+                                    ? 'bg-primary text-white font-semibold'
+                                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                }`}
+                              >
+                                {st === 'all' ? 'All' : st.replace('_', ' ')}
+                              </button>
+                            ))}
+                          </>
+                        ) : (
+                          <>
+                            {['all', 'SENT', 'FAILED'].map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setStatusFilter(st)}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
+                                  statusFilter === st
+                                    ? 'bg-primary text-white font-semibold'
+                                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                }`}
+                              >
+                                {st === 'all' ? 'All' : st}
+                              </button>
+                            ))}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Time Filter */}
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1.5 block">
+                        Date Range
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(activeTab === 'scheduled' 
+                          ? [
+                              { id: 'all', label: 'All time' },
+                              { id: 'today', label: 'Today' },
+                              { id: 'next24h', label: 'Next 24h' },
+                              { id: 'thisWeek', label: 'Next 7 days' },
+                            ]
+                          : [
+                              { id: 'all', label: 'All time' },
+                              { id: 'today', label: 'Today' },
+                              { id: 'past24h', label: 'Past 24h' },
+                              { id: 'thisWeek', label: 'Past 7 days' },
+                            ]
+                        ).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setTimeFilter(t.id)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
+                              timeFilter === t.id
+                                ? 'bg-primary text-white font-semibold'
+                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Starred Only Toggle */}
+                    <div className="pt-2 border-t border-gray-100 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Star className={`w-4 h-4 ${starredOnly ? 'fill-amber-400 text-amber-500' : 'text-gray-400'}`} />
+                        <span className="text-xs font-semibold text-gray-700">Starred only</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStarredOnly(!starredOnly)}
+                        className={`w-9 h-5 rounded-full transition-colors relative flex items-center p-0.5 ${
+                          starredOnly ? 'bg-primary' : 'bg-gray-200'
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                            starredOnly ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Close Popover */}
+                    <div className="pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowFilterMenu(false)}
+                        className="w-full py-1.5 bg-gray-900 hover:bg-gray-800 text-white rounded-lg text-xs font-semibold transition-colors"
+                      >
+                        Apply Filters
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Refresh Button */}
+              <button 
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-xl transition-all border border-transparent hover:border-gray-200"
+                title="Refresh email list"
+              >
+                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-primary' : ''}`} />
+              </button>
+            </div>
+
+            {/* Sorting Buttons Toolbar */}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2 overflow-x-auto py-0.5">
+                <span className="text-xs font-semibold text-gray-400 flex items-center gap-1 shrink-0">
+                  <ArrowUpDown className="w-3.5 h-3.5" /> Sort by:
+                </span>
+
+                {/* Time Sort Button */}
+                <button
+                  type="button"
+                  onClick={() => handleSortClick('time')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all border ${
+                    sortBy === 'time'
+                      ? 'bg-primary/10 border-primary/30 text-primary'
+                      : 'bg-[#F8F9FA] border-gray-100 text-gray-600 hover:bg-gray-100'
+                  }`}
+                  title="Sort by date and time"
+                >
+                  <span>Time</span>
+                  {sortBy === 'time' && (
+                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
+                  )}
+                </button>
+
+                {/* Recipient Sort Button */}
+                <button
+                  type="button"
+                  onClick={() => handleSortClick('recipient')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all border ${
+                    sortBy === 'recipient'
+                      ? 'bg-primary/10 border-primary/30 text-primary'
+                      : 'bg-[#F8F9FA] border-gray-100 text-gray-600 hover:bg-gray-100'
+                  }`}
+                  title="Sort by recipient email address"
+                >
+                  <span>Recipient</span>
+                  {sortBy === 'recipient' && (
+                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
+                  )}
+                </button>
+
+                {/* Subject Sort Button */}
+                <button
+                  type="button"
+                  onClick={() => handleSortClick('subject')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all border ${
+                    sortBy === 'subject'
+                      ? 'bg-primary/10 border-primary/30 text-primary'
+                      : 'bg-[#F8F9FA] border-gray-100 text-gray-600 hover:bg-gray-100'
+                  }`}
+                  title="Sort by email subject"
+                >
+                  <span>Subject</span>
+                  {sortBy === 'subject' && (
+                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
+
+              {/* Active Filter indicator pill */}
+              {activeFiltersCount > 0 && (
+                <div className="flex items-center gap-1 text-xs text-primary font-medium bg-primary/5 px-2.5 py-1 rounded-full border border-primary/10 shrink-0">
+                  <span>Filtered ({activeFiltersCount})</span>
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="hover:bg-primary/10 rounded-full p-0.5 ml-1"
+                    title="Clear filters"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* List Content */}
-          <div className="flex-1 overflow-auto">
-            {activeTab === 'scheduled' ? <ScheduledJobs /> : <SentJobs />}
+          <div className="flex-1 overflow-y-auto">
+            {activeTab === 'scheduled' ? (
+              <ScheduledJobs 
+                searchQuery={searchQuery}
+                sortBy={sortBy}
+                sortOrder={sortOrder}
+                statusFilter={statusFilter}
+                starredOnly={starredOnly}
+                timeFilter={timeFilter}
+                onTotalCountChange={setScheduledCount}
+              />
+            ) : (
+              <SentJobs 
+                searchQuery={searchQuery}
+                sortBy={sortBy}
+                sortOrder={sortOrder}
+                statusFilter={statusFilter}
+                starredOnly={starredOnly}
+                timeFilter={timeFilter}
+                onTotalCountChange={setSentCount}
+              />
+            )}
           </div>
         </main>
 
