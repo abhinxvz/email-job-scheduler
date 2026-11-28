@@ -17,9 +17,9 @@ import {
   ArrowUp,
   ArrowDown,
   Star,
-  Check,
-  Calendar,
-  RotateCcw
+  RotateCcw,
+  Menu,
+  Plus,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -33,6 +33,7 @@ export default function DashboardPage() {
   const queryClient = useQueryClient()
 
   const [activeTab, setActiveTab] = useState<Tab>('scheduled')
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false)
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('')
@@ -44,30 +45,28 @@ export default function DashboardPage() {
   const [starredOnly, setStarredOnly] = useState(false)
 
   // Sort state
-  // For scheduled: default 'asc' (soonest first)
-  // For sent: default 'desc' (most recently sent first)
   const [sortBy, setSortBy] = useState<SortBy>('time')
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc')
 
-  // Fetch live lists and real-time counts
+  // Live lists & real-time counts (shared cache keys with ScheduledJobs / SentJobs)
   const { data: scheduledEmails = [] } = useQuery({
     queryKey: ['scheduled-emails'],
     queryFn: emailAPI.getScheduled,
-    refetchInterval: 3000,
+    refetchInterval: 4000,
+    enabled: Boolean(user),
   })
 
   const { data: sentEmails = [] } = useQuery({
     queryKey: ['email-history'],
     queryFn: emailAPI.getSent,
-    refetchInterval: 3000,
+    refetchInterval: 4000,
+    enabled: Boolean(user),
   })
 
   const scheduledCount = Array.isArray(scheduledEmails) ? scheduledEmails.length : 0
   const sentCount = Array.isArray(sentEmails) ? sentEmails.length : 0
 
-  // Refresh spinner state
   const [isRefreshing, setIsRefreshing] = useState(false)
-
   const filterRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -76,13 +75,26 @@ export default function DashboardPage() {
     }
   }, [user, loading, router])
 
-  // Reset order default when switching tabs
+  // Handle Slack OAuth callback query params
   useEffect(() => {
-    if (activeTab === 'scheduled') {
-      setSortOrder('asc')
-    } else {
-      setSortOrder('desc')
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const slackSuccess = params.get('slackSuccess')
+    const slackError = params.get('slackError')
+
+    if (slackSuccess) {
+      toast.success('Slack alerts connected!')
+      queryClient.invalidateQueries({ queryKey: ['slack-status'] })
+      router.replace('/dashboard')
+    } else if (slackError) {
+      toast.error(`Slack connection failed: ${slackError.replace(/_/g, ' ')}`)
+      router.replace('/dashboard')
     }
+  }, [queryClient, router])
+
+  // Reset sort default when switching tabs
+  useEffect(() => {
+    setSortOrder(activeTab === 'scheduled' ? 'asc' : 'desc')
     setStatusFilter('all')
   }, [activeTab])
 
@@ -105,24 +117,23 @@ export default function DashboardPage() {
         queryClient.invalidateQueries({ queryKey: ['email-history'] }),
       ])
       toast.success('Emails refreshed')
-    } catch (e) {
+    } catch {
       toast.error('Failed to refresh emails')
     } finally {
-      setTimeout(() => setIsRefreshing(false), 500)
+      setTimeout(() => setIsRefreshing(false), 400)
     }
   }
 
   const handleSortClick = (field: SortBy) => {
     if (sortBy === field) {
-      // Toggle order
-      setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'))
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
     } else {
       setSortBy(field)
       setSortOrder(field === 'time' && activeTab === 'sent' ? 'desc' : 'asc')
     }
   }
 
-  const activeFiltersCount = 
+  const activeFiltersCount =
     (statusFilter !== 'all' ? 1 : 0) +
     (timeFilter !== 'all' ? 1 : 0) +
     (starredOnly ? 1 : 0)
@@ -145,30 +156,80 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#1C1C1E] p-4 flex">
-      <div className="bg-white w-full rounded-2xl flex shadow-2xl overflow-hidden h-[calc(100vh-2rem)] border border-gray-100">
-        
-        <Sidebar 
-          activeTab={activeTab} 
-          setActiveTab={setActiveTab} 
-          scheduledCount={scheduledCount} 
-          sentCount={sentCount} 
+    <div className="min-h-screen bg-[#1C1C1E] p-2 sm:p-4 flex">
+      <div className="bg-white w-full rounded-2xl flex shadow-2xl overflow-hidden min-h-[calc(100dvh-1rem)] lg:h-[calc(100vh-2rem)] border border-gray-100">
+        <Sidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          scheduledCount={scheduledCount}
+          sentCount={sentCount}
+          isOpenMobile={isSidebarOpen}
+          onCloseMobile={() => setIsSidebarOpen(false)}
         />
-        
-        <main className="flex-1 flex flex-col bg-white overflow-hidden">
+
+        <main className="flex-1 min-w-0 flex flex-col bg-white overflow-hidden">
+          {/* Mobile Header Bar */}
+          <div className="flex lg:hidden items-center justify-between gap-2 px-4 py-3 border-b border-gray-100 bg-white">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(true)}
+                aria-label="Open menu"
+                className="p-2 rounded-xl bg-[#F8F9FA] text-gray-700 hover:bg-gray-100"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <span className="font-black text-base text-gray-900 truncate">Email Scheduler</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard/compose')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-white text-xs font-bold shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Compose
+            </button>
+          </div>
+
+          {/* Mobile Quick Tab Switcher */}
+          <div className="flex lg:hidden items-center gap-2 px-4 py-2.5 border-b border-gray-100 bg-gray-50/50">
+            <button
+              type="button"
+              onClick={() => setActiveTab('scheduled')}
+              className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'scheduled'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'bg-white text-gray-600 border border-gray-200'
+              }`}
+            >
+              Scheduled ({scheduledCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sent')}
+              className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'sent'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'bg-white text-gray-600 border border-gray-200'
+              }`}
+            >
+              Sent ({sentCount})
+            </button>
+          </div>
+
           {/* Top Bar */}
-          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-4 shrink-0 bg-white flex-wrap">
+          <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-100 flex items-center justify-between gap-3 shrink-0 bg-white flex-wrap">
             {/* Left Section: Search and Filter */}
-            <div className="flex items-center gap-3 flex-1 min-w-[300px]">
+            <div className="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0 w-full sm:w-auto">
               {/* Search Bar */}
-              <div className="relative flex-1 max-w-md">
+              <div className="relative flex-1 min-w-0 max-w-md">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search recipient, subject, or status..." 
-                  className="w-full bg-[#F8F9FA] pl-10 pr-9 py-2 rounded-xl text-sm outline-none border border-transparent focus:border-primary/20 focus:bg-white focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-gray-400"
+                  placeholder="Search recipient, subject, or status..."
+                  className="w-full bg-[#F8F9FA] pl-10 pr-9 py-2 rounded-xl text-base sm:text-sm outline-none border border-transparent focus:border-primary/20 focus:bg-white focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-gray-400"
                 />
                 {searchQuery && (
                   <button
@@ -183,9 +244,9 @@ export default function DashboardPage() {
               </div>
 
               {/* Filter Button & Popover */}
-              <div className="relative" ref={filterRef}>
+              <div className="relative shrink-0" ref={filterRef}>
                 <div className="flex items-center gap-2">
-                  <button 
+                  <button
                     type="button"
                     onClick={() => setShowFilterMenu(!showFilterMenu)}
                     className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-all ${
@@ -203,10 +264,9 @@ export default function DashboardPage() {
                       </span>
                     )}
                   </button>
-                  
-                  {/* Active Filter indicator pill */}
+
                   {activeFiltersCount > 0 && (
-                    <div className="flex items-center gap-1 text-xs text-primary font-medium bg-primary/5 px-2.5 py-1.5 rounded-xl border border-primary/10 shrink-0">
+                    <div className="hidden md:flex items-center gap-1 text-xs text-primary font-medium bg-primary/5 px-2.5 py-1.5 rounded-xl border border-primary/10 shrink-0">
                       <span>{activeFiltersCount} Active</span>
                       <button
                         type="button"
@@ -222,7 +282,7 @@ export default function DashboardPage() {
 
                 {/* Filter Dropdown Menu */}
                 {showFilterMenu && (
-                  <div className="absolute left-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-gray-100 p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-150 space-y-4">
+                  <div className="absolute right-0 sm:left-0 sm:right-auto mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-gray-100 p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-150 space-y-4">
                     <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                       <div className="flex items-center gap-2">
                         <Filter className="w-4 h-4 text-primary" />
@@ -245,9 +305,8 @@ export default function DashboardPage() {
                         Status
                       </label>
                       <div className="flex flex-wrap gap-1.5">
-                        {activeTab === 'scheduled' ? (
-                          <>
-                            {['all', 'SCHEDULED', 'PROCESSING', 'RATE_LIMITED'].map((st) => (
+                        {activeTab === 'scheduled'
+                          ? ['all', 'SCHEDULED', 'PROCESSING', 'RATE_LIMITED'].map((st) => (
                               <button
                                 key={st}
                                 type="button"
@@ -260,11 +319,8 @@ export default function DashboardPage() {
                               >
                                 {st === 'all' ? 'All' : st.replace('_', ' ')}
                               </button>
-                            ))}
-                          </>
-                        ) : (
-                          <>
-                            {['all', 'SENT', 'FAILED'].map((st) => (
+                            ))
+                          : ['all', 'SENT', 'FAILED'].map((st) => (
                               <button
                                 key={st}
                                 type="button"
@@ -278,8 +334,6 @@ export default function DashboardPage() {
                                 {st === 'all' ? 'All' : st}
                               </button>
                             ))}
-                          </>
-                        )}
                       </div>
                     </div>
 
@@ -289,7 +343,7 @@ export default function DashboardPage() {
                         Date Range
                       </label>
                       <div className="flex flex-wrap gap-1.5">
-                        {(activeTab === 'scheduled' 
+                        {(activeTab === 'scheduled'
                           ? [
                               { id: 'all', label: 'All time' },
                               { id: 'today', label: 'Today' },
@@ -340,7 +394,6 @@ export default function DashboardPage() {
                       </button>
                     </div>
 
-                    {/* Close Popover */}
                     <div className="pt-2">
                       <button
                         type="button"
@@ -356,75 +409,66 @@ export default function DashboardPage() {
             </div>
 
             {/* Right Section: Sorting & Refresh */}
-            <div className="flex items-center gap-4 shrink-0">
-              <div className="flex items-center gap-2 overflow-x-auto">
+            <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-4 w-full sm:w-auto shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
                 <span className="text-xs font-semibold text-gray-400 flex items-center gap-1 shrink-0">
-                  <ArrowUpDown className="w-3.5 h-3.5" /> Sort by:
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sort by:</span>
                 </span>
 
-                {/* Time Sort Button */}
                 <button
                   type="button"
                   onClick={() => handleSortClick('time')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border ${
+                  className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border shrink-0 ${
                     sortBy === 'time'
                       ? 'bg-primary/10 border-primary/30 text-primary'
                       : 'bg-[#F8F9FA] border-gray-100 text-gray-600 hover:bg-gray-100'
                   }`}
-                  title="Sort by date and time"
                 >
                   <span>Time</span>
-                  {sortBy === 'time' && (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                  )}
+                  {sortBy === 'time' &&
+                    (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                 </button>
 
-                {/* Recipient Sort Button */}
                 <button
                   type="button"
                   onClick={() => handleSortClick('recipient')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border ${
+                  className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border shrink-0 ${
                     sortBy === 'recipient'
                       ? 'bg-primary/10 border-primary/30 text-primary'
                       : 'bg-[#F8F9FA] border-gray-100 text-gray-600 hover:bg-gray-100'
                   }`}
-                  title="Sort by recipient email address"
                 >
                   <span>Recipient</span>
-                  {sortBy === 'recipient' && (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                  )}
+                  {sortBy === 'recipient' &&
+                    (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                 </button>
 
-                {/* Subject Sort Button */}
                 <button
                   type="button"
                   onClick={() => handleSortClick('subject')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border ${
+                  className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border shrink-0 ${
                     sortBy === 'subject'
                       ? 'bg-primary/10 border-primary/30 text-primary'
                       : 'bg-[#F8F9FA] border-gray-100 text-gray-600 hover:bg-gray-100'
                   }`}
-                  title="Sort by email subject"
                 >
                   <span>Subject</span>
-                  {sortBy === 'subject' && (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                  )}
+                  {sortBy === 'subject' &&
+                    (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                 </button>
               </div>
 
-              <div className="w-px h-6 bg-gray-200 hidden sm:block"></div>
+              <div className="w-px h-6 bg-gray-200 hidden sm:block" />
 
-              {/* Refresh Button */}
-              <button 
+              <button
                 type="button"
                 onClick={handleRefresh}
                 disabled={isRefreshing}
                 className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-xl transition-all border border-transparent hover:border-gray-200 flex-shrink-0"
                 title="Refresh email list"
               >
-                <RefreshCw className={`w-5 h-5 ${isRefreshing ? 'animate-spin text-primary' : ''}`} />
+                <RefreshCw className={`w-4 h-4 sm:w-5 sm:h-5 ${isRefreshing ? 'animate-spin text-primary' : ''}`} />
               </button>
             </div>
           </div>
@@ -432,7 +476,7 @@ export default function DashboardPage() {
           {/* List Content */}
           <div className="flex-1 overflow-y-auto">
             {activeTab === 'scheduled' ? (
-              <ScheduledJobs 
+              <ScheduledJobs
                 searchQuery={searchQuery}
                 sortBy={sortBy}
                 sortOrder={sortOrder}
@@ -441,7 +485,7 @@ export default function DashboardPage() {
                 timeFilter={timeFilter}
               />
             ) : (
-              <SentJobs 
+              <SentJobs
                 searchQuery={searchQuery}
                 sortBy={sortBy}
                 sortOrder={sortOrder}
@@ -452,7 +496,6 @@ export default function DashboardPage() {
             )}
           </div>
         </main>
-
       </div>
     </div>
   )

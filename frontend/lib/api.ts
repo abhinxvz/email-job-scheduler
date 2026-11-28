@@ -11,9 +11,11 @@ export const api = axios.create({
 
 // Add auth token to requests
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token')
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
+  if (typeof window !== 'undefined') {
+    const token = localStorage.getItem('token')
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`
+    }
   }
   return config
 })
@@ -22,9 +24,11 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && typeof window !== 'undefined') {
       localStorage.removeItem('token')
-      window.location.href = '/login'
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login'
+      }
     }
     return Promise.reject(error)
   }
@@ -61,12 +65,23 @@ export const emailAPI = {
     return response.data
   },
   getSent: async () => {
-    const response = await api.get('/campaigns/history') // Assuming history means sent
+    const response = await api.get('/campaigns/history')
     return response.data
   },
   getStats: async () => {
     const response = await api.get('/campaigns/stats')
     return response.data
   },
+  cancel: async (id: string) => {
+    const response = await api.delete(`/campaigns/${id}`)
+    return response.data
+  },
 }
 
+// Slack API
+export const slackAPI = {
+  getStatus: async (): Promise<{ connected: boolean; connectedAt?: string | null }> => {
+    const response = await api.get('/slack/status')
+    return response.data
+  },
+}
