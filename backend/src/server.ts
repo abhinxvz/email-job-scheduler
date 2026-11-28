@@ -3,6 +3,7 @@ import cors from 'cors';
 import { env } from './config/env';
 import { apiRouter } from './api/routes';
 import { initializeWorker } from './jobs/worker';
+import { initializeElasticsearch } from './infrastructure/elasticsearch';
 import { systemLogger } from './utils/logger';
 import { createBullBoard } from '@bull-board/api';
 import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
@@ -10,10 +11,11 @@ import { ExpressAdapter } from '@bull-board/express';
 import { outreachQueue } from './jobs/queue';
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(cors({
   origin: env.FRONTEND_URL ? [env.FRONTEND_URL, 'http://localhost:3000'] : 'http://localhost:3000',
-  credentials: true
+  credentials: true,
 }));
 
 app.use(express.json());
@@ -37,21 +39,22 @@ app.get('/healthz', (req, res) => {
 
 async function bootstrap() {
   try {
-    // Start BullMQ Worker
+    initializeElasticsearch().catch(() => {});
     const worker = await initializeWorker();
-    
-    app.listen(env.PORT, () => {
-      systemLogger.info(`🚀 Outreach Service running on port ${env.PORT}`);
-      systemLogger.info(`⚡ Worker concurrency set to: ${env.WORKER_CONCURRENCY}`);
+
+    const server = app.listen(env.PORT, () => {
+      systemLogger.info(`Outreach Service running on port ${env.PORT}`);
+      systemLogger.info(`Worker concurrency set to: ${env.WORKER_CONCURRENCY}`);
     });
 
-    // Graceful Shutdown
-    process.on('SIGTERM', async () => {
+    const shutdown = async () => {
       systemLogger.info('Initiating graceful shutdown...');
       await worker.close();
-      process.exit(0);
-    });
+      server.close(() => process.exit(0));
+    };
 
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
   } catch (error) {
     systemLogger.error({ error }, 'Failed to start server');
     process.exit(1);

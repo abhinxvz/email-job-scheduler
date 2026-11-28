@@ -20,11 +20,13 @@ async function testRateLimit() {
       console.log('Using existing account:', account.id);
     }
 
-    await prisma.account.update({
-      where: { id: account.id },
-      data: { slackWebhookUrl: 'https://hooks.slack.com/services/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' }
-    });
-    console.log('Set Slack Webhook URL to the real Slack endpoint.');
+    if (process.env.TEST_SLACK_WEBHOOK_URL) {
+      await prisma.account.update({
+        where: { id: account.id },
+        data: { slackWebhookUrl: process.env.TEST_SLACK_WEBHOOK_URL }
+      });
+      console.log('Set Slack Webhook URL from TEST_SLACK_WEBHOOK_URL.');
+    }
 
     // 3. Clear existing rate limit in Redis for a clean test
     const currentHour = new Date().toISOString().substring(0, 13);
